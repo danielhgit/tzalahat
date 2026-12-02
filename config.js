@@ -32,7 +32,7 @@
     },
   };
   window.CFG = {
-    VERSION: '524d9712',
+    VERSION: '13c0a213',
     NS: flavor,
     API_URL: 'https://tzalahat-api.daniel2009ha.workers.dev',
     VAPID_PUBLIC: 'BG0PEA4FQ1HPvcMrW1ORQQnXOiZWoys-xZ2g0jNpYjedvfbGSZDFcrgygBAqIeNbAsnK0AxunNfNORecBSDgiJg',       // Web Push public key (base64url)

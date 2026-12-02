@@ -1,8 +1,8 @@
 /* צלחת — service worker. The app shell and the food database are cached so
-   logging works with no signal. deploy.py stamps 524d9712 with a content hash,
+   logging works with no signal. deploy.py stamps 13c0a213 with a content hash,
    so every deploy that changes a file gets a fresh cache. On localhost it
    goes network-first so edits show up on reload. */
-const VERSION = '524d9712';
+const VERSION = '13c0a213';
 /* Two apps on one origin (config.js): each keeps and clears only its own
    caches. The mother's stay 'mom-…' as they always were. */
 const FLAVOR = 'sis';

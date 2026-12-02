@@ -37,16 +37,48 @@
   function currentTdee(profile, kg, today) {
     return profile.tdeeActual ? profile.tdeeActual : tdeeFormula(profile, kg, today);
   }
-  /* The sister's app: a 16-year-old (config.js, DECISIONS 70). Daniel chose a
-     gentle 200–300 deficit; nothing may take her lower than the formula's burn
-     minus 300 — not a manual target, not calibration, not the floor. */
-  const TEEN_MAX_DEFICIT = 300;
+  /* The sister's app: a 16-year-old (config.js, DECISIONS 70, 71). */
   function isTeen() { return !!(root.CFG && root.CFG.NS === 'sis'); }
-  function teenMin(profile, kg, today) { return Math.max(FLOOR, Math.round(tdeeFormula(profile, kg, today) - TEEN_MAX_DEFICIT)); }
+  /* 2.12: the formula gave the sister about 1,300, which Daniel found far too
+     low for her age (the formula and its "no sport" factor are for adults).
+     His plan instead: start at 1,800; every two weeks compare her average
+     weight; losing a little -> stay, flat or up -> 100 less (never below
+     1,600), losing more than half a kilo a week -> 100 more. She approves
+     each change on a card. (DECISIONS 71) */
+  const TEEN_START = 1800, TEEN_FLOOR = 1600, TEEN_CAP = 2600, TEEN_STEP = 100, TEEN_DAYS = 14;
   function targetFor(profile, kg, today) {
-    const min = isTeen() ? teenMin(profile, kg, today) : 0;
-    if (profile.targetOverride) return Math.max(min, Math.round(profile.targetOverride));
-    return Math.max(FLOOR, min, Math.round(currentTdee(profile, kg, today) - (profile.deficit || 500)));
+    if (isTeen()) return clamp(Math.round(profile.teenTarget || TEEN_START), TEEN_FLOOR, TEEN_CAP);
+    if (profile.targetOverride) return Math.round(profile.targetOverride);
+    return Math.max(FLOOR, Math.round(currentTdee(profile, kg, today) - (profile.deficit || 500)));
+  }
+  /* The two-week check. since = the last check (or her start); base = her
+     average weight in the week up to it (or her start weight), now = the
+     last 7 days' average, which needs at least 3 weighings (otherwise
+     { need: 'weights' }, so the app can ask her to weigh, rather than wait
+     in silence). The pace is measured between the middle dates of the two
+     windows, not the check dates: a 7-day average sits about 3 days back. */
+  const dayNum = (s) => parseYmd(s).getTime() / 864e5;
+  function teenCheck({ profile, weights, today }) {
+    if (!profile || !profile.startDate) return null;
+    const since = profile.teenCheckedAt || profile.startDate;
+    const days = diffDays(since, today);
+    if (days < TEEN_DAYS) return null;
+    const recent = (weights || []).filter((w) => w.date > addDays(today, -7) && w.date <= today);
+    if (recent.length < 3) return { need: 'weights', since, days };
+    const now = mean(recent.map((w) => w.kg));
+    let before = (weights || []).filter((w) => w.date > addDays(since, -7) && w.date <= since);
+    // nothing in the week up to the check: her last weighing before it, else her start weight on her start date
+    if (!before.length) before = sortedWeights(weights || []).filter((w) => w.date <= since).slice(-1);
+    if (!before.length && profile.startWeight) before = [{ date: profile.startDate, kg: profile.startWeight }];
+    if (!before.length) return null;
+    const base = mean(before.map((w) => w.kg));
+    const span = mean(recent.map((w) => dayNum(w.date))) - mean(before.map((w) => dayNum(w.date)));
+    const perWeek = (now - base) / (Math.max(7, span) / 7);
+    const cur = targetFor(profile, now, today);
+    let next = cur, why = 'steady';
+    if (perWeek < -0.5) { next = Math.min(TEEN_CAP, cur + TEEN_STEP); why = 'fast'; }
+    else if (perWeek > -0.05) { next = Math.max(TEEN_FLOOR, cur - TEEN_STEP); why = 'flat'; }
+    return { since, days, base: r1(base), now: r1(now), perWeek: r1(perWeek), cur, next, why };
   }
   function proteinTarget(profile, kg) { return Math.round((profile.proteinPerKg || 1.2) * kg); }
 
@@ -206,8 +238,8 @@
     const cur = Math.round(currentTdee(profile, kg, today));
     const base = { tdeeActual, cur, intake: Math.round(intake), change: r1(mean(w1) - mean(w2)), loggedDays: intakes.length };
     if (Math.abs(tdeeActual - cur) <= 150) return { ...base, newTdee: null };
-    // the sister's app only ever calibrates up: teens under-log, and a lower burn would walk her target down
-    if (isTeen() && tdeeActual < cur) return { ...base, newTdee: null };
+    // the sister's app has its own two-week check (teenCheck) instead
+    if (isTeen()) return { ...base, newTdee: null };
     const newTdee = Math.round(cur + clamp(tdeeActual - cur, -150, 150));
     return { ...base, newTdee, newTarget: Math.max(FLOOR, newTdee - (profile.deficit || 500)) };
   }
@@ -657,7 +689,7 @@
     ymd, parseYmd, addDays, diffDays, weekStart, hhmm, slotForHour,
     r1, mean, clamp, fmt, fmt1,
     ageOn, bmr, tdeeFormula, currentTdee, targetFor, proteinTarget, expectedWeeklyLoss, effectiveDeficit,
-    stepsKm, stepsKcal, parseSteps, closedDates, isTeen, teenMin,
+    stepsKm, stepsKcal, parseSteps, closedDates, isTeen, teenCheck, TEEN_START, TEEN_FLOOR,
     nutrition, sum, density, recipeNutrition,
     dayTotals, loggedSet, streak, weekAverage,
     avgWindow, kgNow, weightSeries, forecast, calibration,

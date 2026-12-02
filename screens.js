@@ -149,6 +149,25 @@ async function viewDay(date) {
     <div id="combos"></div>
   </div>`;
 
+  /* --- the sister's two-week check (2.12, DECISIONS 71) --- */
+  // a profile from before the plan (on the old formula): the two weeks start now, at 1,800
+  if (isToday && C.isTeen() && !APP.profile.teenTarget) {
+    saveProfile({ teenTarget: C.TEEN_START, teenCheckedAt: ctx.t }).then(() => afterDataChange(ctx.t)).catch(() => {});
+  }
+  const tc = isToday && C.isTeen() ? C.teenCheck({ profile: APP.profile, weights: ctx.weights, today: ctx.t }) : null;
+  if (tc && tc.need) {
+    html += `<div class="card flat" id="teenweigh"><div class="row" style="align-items:flex-start">${icon('scale')}<span class="note grow" style="color:var(--text)">כדי שהבדיקה של שבועיים תוכל לרוץ, כדאי להישקל כמה פעמים השבוע.</span></div></div>`;
+  } else if (tc && tc.next === tc.cur) {
+    // nothing to change: the next check in two weeks
+    saveProfile({ teenCheckedAt: ctx.t }).then(() => afterDataChange(ctx.t)).catch(() => {});
+  } else if (tc) html += teenCardHtml(tc);
+  // once: she set up on the old formula (about 1,300), so tell her why the number changed
+  if (isToday && C.isTeen() && !(tc && !tc.need) && !APP.ui.teenPlanSeen) {
+    html += `<div class="card soft" id="teenplan"><h3 class="row">${icon('bulb')}היעד היומי שלך עודכן</h3>
+      <p class="note" style="color:var(--text)">${TEEN_PLAN_NOTE}</p>
+      <button class="btn block ghost" data-act="teenplan" style="margin-top:8px">הבנתי</button></div>`;
+  }
+
   /* --- weighing --- */
   if (isToday) {
     const todayW = ctx.weights.find((w) => w.date === ctx.t);
@@ -275,6 +294,15 @@ async function viewDay(date) {
     } else if (act === 'reopen') {
       await DB.put('days', { ...dayRec, closed: false });
       rerender();
+    } else if (act === 'teenplan') {
+      await saveUi({ teenPlanSeen: true });
+      rerender();
+    } else if (act === 'teenok' || act === 'teenno') {
+      const ok = act === 'teenok';
+      await saveProfile(ok ? { teenTarget: tc.next, teenCheckedAt: ctx.t } : { teenCheckedAt: ctx.t });
+      afterDataChange(ctx.t);
+      if (ok) toast('היעד היומי עודכן ל-' + fmt(tc.next));
+      rerender();
     } else if (act === 'walk') {
       const walked = !(dayRec && dayRec.walked);
       // steps typed but not saved yet stay: the redraw would wipe the field
@@ -291,6 +319,20 @@ async function viewDay(date) {
       location.hash = '#/';
     }
   };
+}
+
+const TEEN_PLAN_NOTE = 'מתחילים ב-1,800 קלוריות ביום. כל שבועיים האפליקציה מסתכלת על המשקל הממוצע: אם הוא יורד לאט, היעד נשאר. אם הוא לא יורד, היא תציע להוריד את היעד ב-100 קלוריות, ואף פעם לא מתחת ל-1,600. אם הוא יורד מהר, היא תציע להעלות אותו ב-100. כדי שזה יעבוד, כדאי להישקל כמה פעמים בשבוע.';
+/* Plain and neutral for a 16-year-old: what the scale's average did, the new
+   number, her choice. No praise for losing, no worry for not losing. */
+function teenCardHtml(tc) {
+  const up = tc.next > tc.cur;
+  return `<div class="card soft" id="teencard"><h3 class="row">${icon('bulb')}בדיקה של שבועיים</h3>
+    <p class="note" style="color:var(--text)">${up
+      ? 'בשבועיים האחרונים המשקל הממוצע ירד מהר יותר מהקצב העדין שתכננו, אז כדאי לאכול קצת יותר.'
+      : 'בשבועיים האחרונים המשקל הממוצע כמעט לא השתנה, אז כדאי לעדכן את היעד קצת.'}
+    היעד היומי החדש: <b class="n">${fmt(tc.next)}</b> (במקום <span class="n">${fmt(tc.cur)}</span>).</p>
+    <div class="row" style="margin-top:8px"><button class="btn grow" data-act="teenok">לעדכן יעד</button><button class="btn ghost" data-act="teenno">לא עכשיו</button></div>
+  </div>`;
 }
 
 /* Movement lives on the day's record in 'days' (walked, steps), next to the
@@ -1135,7 +1177,7 @@ async function viewProgress() {
       : `<div class="empty small">${icon('scale', 'lg')}<br>אחרי שתי שקילות יופיע כאן גרף</div>`}
     <div class="grid3" style="margin-top:12px">
       <div class="stat"><div class="l">ממוצע שבועי</div><div class="v dnum">${avg7 != null ? avg7.toFixed(1) : '—'}</div><div class="s">ק״ג</div></div>
-      <div class="stat"><div class="l">השבוע</div><div class="v dnum">${avg7 != null && avgPrev != null ? signed(avg7 - avgPrev) : '—'}</div><div class="s">צפוי ${fmt1(-expected)}</div></div>
+      <div class="stat"><div class="l">השבוע</div><div class="v dnum">${avg7 != null && avgPrev != null ? signed(avg7 - avgPrev) : '—'}</div><div class="s">${C.isTeen() ? 'ק״ג' : 'צפוי ' + fmt1(-expected)}</div></div>
       <div class="stat"><div class="l">4 שבועות</div><div class="v dnum">${avg7 != null && avg28 != null ? signed(avg7 - avg28) : '—'}</div><div class="s">ק״ג</div></div>
     </div></div>`;
 
@@ -1461,7 +1503,11 @@ async function viewSettings() {
   const whyCode = (closes.find((d) => d.coachSrc !== 'ai') || {}).coachWhy;
   const lastWhy = whyCode && (WHY[whyCode] || (whyCode.startsWith('rejected') ? 'התשובה נפסלה בבדיקה' : whyCode));
   const noteLine = closes.length ? `<div class="faint" id="coachstat" style="margin:-2px 0 8px 34px">מתוך ${closes.length} הסגירות האחרונות, ${aiNotes === closes.length ? 'כולן נכתבו' : aiNotes + ' נכתבו'} בעזרה החכמה${aiNotes < closes.length && lastWhy ? `. בפעם האחרונה שלא: ${esc(lastWhy)}` : ''}.</div>` : '';
-  setView(`
+  setView(`${C.isTeen() ? `
+    <div class="card gold"><h3>היעד שלך</h3>
+      <div class="kv"><span>יעד יומי</span><b class="dnum big">${fmt(target)}</b></div>
+      <div class="kv"><span>חלבון ביום</span><b><span class="n">${C.proteinTarget(p, kg)}</span> גרם</b></div>
+      <p class="note" style="margin-top:8px">${TEEN_PLAN_NOTE}</p></div>` : `
     <div class="card gold"><h3>היעד שלך</h3>
       <div class="kv"><span>הגוף שורף במנוחה</span><b class="n">${fmt(bmr)}</b></div>
       <div class="kv"><span>ביום רגיל ${p.tdeeActual ? '(לפי הכיול)' : ''}</span><b class="n">${fmt(tdee)}</b></div>
@@ -1472,10 +1518,10 @@ async function viewSettings() {
 
     <div class="card"><h3>קצב</h3>
       ${paceSeg(p.deficit, 'deficit')}
-      ${C.isTeen() ? '' : `<label class="field" style="margin-top:12px"><span>יעד ידני (לא חובה)</span>
+      <label class="field" style="margin-top:12px"><span>יעד ידני (לא חובה)</span>
         <input class="num" id="sover" inputmode="numeric" value="${p.targetOverride || ''}" placeholder="${fmt(target)}">
-        <small>למשל אם דיאטנית נתנה מספר. ריק = חישוב אוטומטי.</small></label>`}
-      ${p.tdeeActual ? `<button class="linkbtn" data-act="uncal">לבטל את הכיול ולחזור לנוסחה</button>` : ''}</div>
+        <small>למשל אם דיאטנית נתנה מספר. ריק = חישוב אוטומטי.</small></label>
+      ${p.tdeeActual ? `<button class="linkbtn" data-act="uncal">לבטל את הכיול ולחזור לנוסחה</button>` : ''}</div>`}
 
     <div class="card"><h3>פרטים</h3>
       <div class="grid2">
@@ -1685,14 +1731,14 @@ async function viewSetup(parts, params) {
         <div class="muted bold">היעד היומי שלך</div>
         <div class="dnum" style="font-size:3.6rem;line-height:1.1;color:var(--accent)">${fmt(target)}</div>
         <div class="muted">קלוריות ביום</div></div>
-      <div class="card">
+      ${C.isTeen() ? `<div class="card"><p class="note" style="color:var(--text)">${TEEN_PLAN_NOTE}</p></div>` : `<div class="card">
         <p class="note" style="color:var(--text)">הגוף שלך שורף בערך <b class="n">${fmt(bmr)}</b> קלוריות במנוחה, ובערך <b class="n">${fmt(tdee)}</b> ביום רגיל בלי ספורט.
         אם אוכלים קצת פחות מזה, הגוף משלים מהשומן. בלי להרעיב ובלי לוותר על שום מאכל.</p>
         <div class="bold" style="margin:12px 0 6px">באיזה קצב?</div>
         ${paceSeg(prof.deficit, 'def')}
         <p class="note" style="margin-top:8px">בערך <b class="n">${fmt1(C.expectedWeeklyLoss(C.effectiveDeficit(prof, d.kg, today())))}</b> ק״ג בשבוע. ${target === C.FLOOR ? 'היעד לא יורד מתחת ל-1,200 ביום, גם אם החישוב נותן פחות.' : ''}</p>
         <p class="note">אחרי שלושה שבועות האפליקציה בודקת מה קורה בפועל ומתאימה את היעד לגוף שלך.</p>
-      </div>
+      </div>`}
       <button class="btn block" data-act="next">להמשיך</button>`);
     VIEW.onclick = (ev) => {
       const b = ev.target.closest('[data-act]'); if (!b) return;
@@ -1726,7 +1772,7 @@ async function viewSetup(parts, params) {
     await DB.put('weights', { date: today(), kg: d.kg });
     if (d.waist) await DB.put('measurements', { date: today(), waistCm: d.waist });
     await importSeed(pickF, pickR, (seed && seed.meals) || []);
-    await saveUi({ onboarded: true, seeded: !!(pickF.length || pickR.length), milestonesSeen: [], aiEnabled: true });
+    await saveUi({ onboarded: true, seeded: !!(pickF.length || pickR.length), milestonesSeen: [], aiEnabled: true, teenPlanSeen: true });   // the plan was on the setup screen
     sessionStorage.removeItem('mf.setup');
     applyTextSize();
     location.hash = '#/';
